@@ -77,6 +77,16 @@ quantscript = { package = "quantscript-rs", git = "https://github.com/alchemy-st
 
 可执行示例见[多组合与断点续跑测试 / Tested replay and restart examples](tests/replay.rs)。
 
+## 样本外检验 / Out-of-sample checks
+
+[study::Study](src/study.rs) 的 `run(history, &days, proceed)` 至少需要 30 根按时间排序的行情。前 70%（向下取整）为样本内，其余为留出样本；额外将留出段按时间分成三段前推检验。每段独立空仓起步，仅共享之前的指标历史。策略不自动拟合，也不会根据测试集挑选参数。返回收益率以百分数表示。`proceed` 在每根开始前可取消任务。
+
+`study::Study::run(history, &days, proceed)` requires at least 30 chronological bars. The first 70% (rounded down) are in-sample. The rest form a holdout, also evaluated in three forward windows. Each segment starts flat with only prior observations for warm-up. The rule is fixed: no automatic fitting or selection on test returns. Returns are percentages. `proceed` can cancel before each bar.
+
+指定 `parameter: Some("p_ma_fast")` 时，仅改变脚本开头 `let p_ma_fast = 5;` 一类参数中的一个正数字面量，测试原值与两侧各两档，步长约为原值的 10%（整数至少 1，跳过非正值）。反复根据留出样本调参会污染检验结果，应另留未查看的数据做最终验证。
+
+Set `parameter: Some("p_ma_fast")` to vary one positive numeric literal in the initial parameter block, e.g. `let p_ma_fast = 5;`. Test the original and two steps on either side, with steps of about 10% (at least one for integers, skipping nonpositive values). Repeated tuning on holdout returns contaminates the test. Reserve unseen data for final validation.
+
 ## 策略和标的范围 / Programs and symbol selection
 
 `Model::source(parameters)` 返回可直接编译的 QuantScript 源码。`Strategy::Native` 保留为兼容入口，每个组合只缓存最近一个模板的编译结果。模板和自定义脚本使用同一套 Rhai 求值、交易意图、撮合与事件记录。

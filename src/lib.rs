@@ -19,24 +19,28 @@
 
 #![forbid(unsafe_code)]
 
+mod cost;
 mod execution;
 mod replay;
 mod script;
 mod strategies;
+pub mod study;
 mod types;
 
 pub use chrono::NaiveDate;
+pub use cost::ExecutionCosts;
 pub use replay::{History, Metrics, OpenPosition, Session, Strategy, Universe};
 pub use script::{Event, MAX_BYTES, Program};
 pub use strategies::{Model, Parameters, STRATEGIES, TEMPLATES};
 pub use types::{Bar, Market, Order, Snapshot};
 
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// One bar per symbol, all on the same date. / 同一日期每个标的一根日线。
 pub type Day = BTreeMap<String, Bar>;
 type Prices = BTreeMap<String, Vec<f64>>;
+type SignalVolumes = Arc<BTreeMap<String, f64>>;
 
 /// Paper portfolio and audit trail. / 模拟组合与决策、订单、估值记录。
 #[derive(Debug, Serialize)]
@@ -48,7 +52,11 @@ pub struct Report {
     #[serde(skip)]
     costs: BTreeMap<String, f64>,
     #[serde(skip)]
-    template: Option<(Model, Parameters, std::sync::Arc<Program>)>,
+    execution_costs: ExecutionCosts,
+    #[serde(skip)]
+    signal_volumes: Option<SignalVolumes>,
+    #[serde(skip)]
+    template: Option<(Model, Parameters, Arc<Program>)>,
     pub initial: f64,
     pub cash: f64,
     pub holdings: BTreeMap<String, f64>,
@@ -79,6 +87,11 @@ impl<'a> Simulation<'a> {
             report: Report::new(market, initial)?,
             history: History::default(),
         })
+    }
+
+    /// Apply to future fills only. / 仅影响后续成交。
+    pub fn set_execution_costs(&mut self, costs: ExecutionCosts) {
+        self.report.set_execution_costs(costs);
     }
 
     /// Process a complete session in date order. A rejected step changes no state.

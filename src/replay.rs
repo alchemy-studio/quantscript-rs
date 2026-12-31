@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 use crate::{
-    Day, MAX_CAPITAL, MAX_PRICE, MAX_SYMBOLS, MIN_PRICE, Market, Model, NaiveDate, Parameters,
-    Prices, Program, Report, Snapshot, execution::money, script::Tape,
+    Day, ExecutionCosts, MAX_CAPITAL, MAX_PRICE, MAX_SYMBOLS, MIN_PRICE, Market, Model, NaiveDate,
+    Parameters, Prices, Program, Report, SignalVolumes, Snapshot, cost::MAX_ENTRY_PRICE,
+    execution::money, script::Tape,
 };
 use serde::Serialize;
 use std::{
@@ -27,6 +28,7 @@ pub enum Strategy<'a> {
 pub struct History {
     closes: Prices,
     tape: Tape,
+    signal_volumes: SignalVolumes,
     last: Option<NaiveDate>,
 }
 
@@ -168,14 +170,19 @@ impl Session<'_> {
             Strategy::Paused => None,
         };
         if let Some(program) = program {
-            program.settle(
+            // Share only the last completed volumes, even on the first day after resume.
+            // 即使是恢复后的首日，也只共享最近已收盘的成交量。
+            report.signal_volumes = Some(Arc::clone(&self.history.signal_volumes));
+            let result = program.settle(
                 report,
                 self.date,
                 &self.history.closes,
                 &self.history.tape,
                 self.day,
                 universe,
-            )?;
+            );
+            report.signal_volumes = None;
+            result?;
         } else {
             report.mark_to_market(self.date, self.day);
         }
@@ -187,8 +194,14 @@ impl Session<'_> {
 
     /// Advance once after all runs, or without trades to warm up. / 所有组合完成后推进一次，也可仅预热行情。
     pub fn finish(self) {
+        let volumes = Arc::make_mut(&mut self.history.signal_volumes);
         for bar in self.day.values() {
             self.history.tape.append(&mut self.history.closes, bar);
+            if let Some(volume) = volumes.get_mut(&bar.symbol) {
+                *volume = bar.volume;
+            } else {
+                volumes.insert(bar.symbol.clone(), bar.volume);
+            }
         }
         self.history.last = Some(self.date);
     }
@@ -198,6 +211,7 @@ impl Session<'_> {
 pub struct OpenPosition {
     pub symbol: String,
     pub quantity: f64,
+    /// Actual purchase price including slippage and impact. / 含滑点与冲击的实际买入价。
     pub entry_price: f64,
     pub entry_fee: f64,
 }
@@ -222,6 +236,8 @@ impl Report {
             market,
             previous: None,
             costs: BTreeMap::new(),
+            execution_costs: ExecutionCosts::default(),
+            signal_volumes: None,
             template: None,
             initial,
             cash: initial,
@@ -230,6 +246,12 @@ impl Report {
             snapshots: vec![],
             events: vec![],
         })
+    }
+
+    /// Set price adjustments for subsequent fills, not existing positions.
+    /// 设置后续成交的价格偏移，不改变现有持仓成本。
+    pub fn set_execution_costs(&mut self, costs: ExecutionCosts) {
+        self.execution_costs = costs;
     }
 
     /// Resume after a close. Earlier orders and snapshots are not reconstructed.
@@ -253,7 +275,7 @@ impl Report {
                 || !valid_symbol(&position.symbol)
                 || !cost.is_finite()
                 || cost <= 0.0
-                || !(MIN_PRICE..=MAX_PRICE).contains(&position.entry_price)
+                || !(MIN_PRICE..=MAX_ENTRY_PRICE).contains(&position.entry_price)
                 || position.quantity <= 0.0
                 || position.entry_fee < 0.0
                 || report.holdings.contains_key(&position.symbol)

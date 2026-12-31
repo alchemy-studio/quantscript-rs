@@ -32,14 +32,20 @@ pub struct Snapshot {
 }
 
 /// A simulated order; a reason indicates rejection. / 模拟订单，存在拒绝原因时未成交。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Order {
     pub signal_date: NaiveDate,
     pub date: NaiveDate,
     pub symbol: String,
     pub side: &'static str,
     pub quantity: f64,
+    /// Adjusted fill price, or the reference open on rejection. / 成交价，拒单时为参考开盘价。
     pub price: f64,
+    /// Commission and taxes only. / 仅含佣金及税费。
     pub fee: f64,
+    /// Fixed slippage in account currency, included in price. / 已计入价格的固定滑点金额。
+    pub slippage: f64,
+    /// Market impact in account currency, included in price. / 已计入价格的市场冲击金额。
+    pub impact: f64,
     pub reason: Option<&'static str>,
 }

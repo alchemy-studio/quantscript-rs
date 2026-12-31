@@ -58,17 +58,51 @@ Periods `n` are integers from 1 through 250. Insufficient history raises an erro
 
 Pass a complete, fixed universe of bars for one date per `step`, in strictly increasing date order. Supply 1–1,000 unique, nonempty symbols up to 128 bytes each. Prices must be in `1e-8` to `1e9`, with open and close between low and high. Volume must be finite and nonnegative. Starting cash ranges from 0.01 to one billion, with at most two decimal places. The caller owns the calendar and price adjustments.
 
-下一交易日开盘先卖后买，新开仓均分可用现金，再乘各自预算比例。金额和费用用 `f64` 计算并按分舍入，不适合生产清算。零成交量会拒单。模型不处理部分成交、滑点、杠杆、卖空、公司行动或换汇。
+下一交易日开盘先卖后买，新开仓均分可用现金，再乘各自预算比例。金额和费用用 `f64` 计算并按分舍入，不适合生产清算。成交日零成交量会拒单。模型不处理部分成交、杠杆、卖空、公司行动或换汇。
 
-At the next open, sell first, split available cash equally among new entries, then apply each entry fraction. Money and fees use `f64` rounded to cents, not production-grade clearing arithmetic. Zero volume rejects an order. No partial fills, slippage, leverage, shorting, corporate actions or FX conversion are modeled.
+At the next open, sell first, split available cash equally among new entries, then apply each entry fraction. Money and fees use `f64` rounded to cents, not production-grade clearing arithmetic. Zero execution-day volume rejects an order. No partial fills, leverage, shorting, corporate actions or FX conversion are modeled.
 
 - `Market::Cn`：100 股一手；佣金 0.03%，最低 5，卖出额外收取 0.05%。Lots of 100; 0.03% commission with a 5-unit minimum, plus 0.05% on sales.
 - `Market::Us`：整数股，佣金 0.01%。Whole shares, 0.01% commission.
 - `Market::Crypto`：交易单位 `1e-8`，费率 0.1%。Lot size `1e-8`, 0.1% fee.
 
-`events` 是意图，`orders` 中 `reason` 为 `None` 才算成交；拒单中的数量、价格和费用是尝试值，不计入资金变动。`snapshots` 为收盘后的现金及总权益。
+`events` 是意图，`orders` 中 `reason` 为 `None` 才算成交。拒单记录尝试数量和参考开盘价，费税、滑点和冲击均为零，现金和持仓不变。`snapshots` 为收盘后的现金及总权益。
 
-`events` describe intents. Only `orders` with `reason == None` are fills. Quantities, prices and fees on rejected orders are hypothetical and do not move cash. `snapshots` record closing cash and equity.
+`events` describe intents. Only `orders` with `reason == None` are fills. Rejections show the attempted quantity and reference open, with zero fees, slippage and impact and no change to cash or positions. `snapshots` record closing cash and equity.
+
+### 滑点与市场冲击 / Slippage and market impact
+
+两项默认均为零。`ExecutionCosts::new` 依次接受固定滑点和最大冲击，各为 0 至 500 的有限基点数（1 基点 = 0.01%）。设置只影响后续成交，适用于三种市场、脚本和模板。
+
+Both adjustments default to zero. `ExecutionCosts::new` takes fixed slippage and maximum impact, each a finite value from 0 through 500 basis points (1 bp = 0.01%). Settings affect future fills only, across all three markets, scripts and templates.
+
+```rust
+use quantscript::{ExecutionCosts, Market, Program, Report, Simulation};
+
+let costs = ExecutionCosts::new(5.0, 20.0)?;
+let program = Program::compile("buy()")?;
+let mut sim = Simulation::new(&program, Market::Us, 10_000.0)?;
+sim.set_execution_costs(costs); // Before step / 在 step 前设置
+
+let mut report = Report::new(Market::Us, 10_000.0)?;
+report.set_execution_costs(costs); // Before settle / 在 settle 前设置
+```
+
+使用同一标的上一根已收盘日线的成交量 `V`，与成交数量 `Q` 单位一致。`r = min(1, Q / V)`；若上期量为零或缺失，取 `r = 1`。偏移比例为 `(slippage_bps + impact_bps × √r) / 10000`，买入加、卖出减，基准为下一期开盘价。成交日的总量只用于判断是否停牌，不参与冲击估算。
+
+Use the same symbol’s last completed volume `V`, in the same units as filled quantity `Q`. Set `r = min(1, Q / V)`, or `1` for zero or missing prior volume. The adjustment is `(slippage_bps + impact_bps × √r) / 10000` of the next open, added for buys and subtracted for sells. Execution-day volume is only a suspension check, never an impact estimate.
+
+买入按交易单位试算含冲击的价格和费税，支出不超过分配预算或现金。卖出仍一次清仓；成交量不限制数量。模型不模拟订单簿，也不以当日高低价截断成交价。
+
+Buys are sized in whole lots using the adjusted price and fees, within both the allocated budget and available cash. Sales still close the entire position. Volume does not cap quantity. The model neither simulates an order book nor clips fills to the day’s high or low.
+
+`Order.price` 是实际成交价。`slippage`、`impact` 是已包含在价格中的非负账户货币金额，按原价、仅加滑点、再加冲击三个阶段的分位舍入成交额依次取差，不重复扣款。`fee` 和 `metrics().fees` 只含费税。`Report::resume` 时用实际买入价和原买入费税恢复 `OpenPosition`，预热至最近估值日，再重新设置成本。
+
+`Order.price` is the fill price. `slippage` and `impact` are nonnegative amounts in account currency already included in that price. They are successive absolute differences between cent-rounded notionals at the open, after slippage and after impact. Do not deduct them again. `fee` and `metrics().fees` include only commissions and taxes. For `Report::resume`, restore `OpenPosition` with the actual entry price and original entry fee, warm up through the last valued close and reapply the settings.
+
+序列化订单始终包含两个新字段。手写 Rust `Order` 字面量需补充 `slippage: 0.0, impact: 0.0`，或在原字段后使用 `..Order::default()`。参见[成交成本测试](../tests/execution_costs.rs)。
+
+Serialized orders always include both new fields. In existing Rust `Order` literals, add `slippage: 0.0, impact: 0.0` or append `..Order::default()` after the original fields. See the [execution cost tests](../tests/execution_costs.rs).
 
 ## 执行限制 / Execution limits
 
