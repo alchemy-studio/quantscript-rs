@@ -1,0 +1,7 @@
+/target/
+/.idea/
+/.vscode/
+/.env*
+*.pem
+*.key
+.DS_Store

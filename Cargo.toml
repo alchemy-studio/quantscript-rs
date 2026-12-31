@@ -1,0 +1,20 @@
+[package]
+name = "quantscript-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "QuantScript: a restricted Rhai API and a Rust paper trading engine / 受限 Rhai 策略接口与 Rust 模拟交易引擎"
+license = "MIT"
+repository = "https://github.com/alchemy-studio/quantscript-rs"
+readme = "README.md"
+keywords = ["rhai", "backtesting", "paper-trading", "quantitative", "simulation"]
+categories = ["simulation", "finance"]
+include = ["src/**/*.rs", "tests/**/*.rs", "examples/**/*.rs", "strategies/*.rhai", "README.md", "docs/*.md", "LICENSE", "THIRD_PARTY.md", "Cargo.lock"]
+
+[lib]
+name = "quantscript"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
+rhai = { version = "=1.28.0", features = ["sync", "no_function", "no_module", "no_time", "no_index", "no_object", "no_custom_syntax", "only_i64"] }
+serde = { version = "1", features = ["derive"] }
