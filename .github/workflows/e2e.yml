@@ -1,0 +1,29 @@
+name: Docker E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  packaged-crate:
+    name: Offline crate and CLI / 离线源码包与命令行
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source / 检出源码
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build test image / 构建测试镜像
+        run: docker build --progress=plain -f ci/Dockerfile -t quantscript-e2e:ci .
+      - name: Run without network or mounts / 无网络、无挂载执行
+        run: docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges quantscript-e2e:ci

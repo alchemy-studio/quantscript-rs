@@ -34,6 +34,21 @@ cargo test --locked
 
 模板 / Templates: [买入持有 / Buy and hold](strategies/hold.rhai) · [双均线 / Dual MA](strategies/ma.rhai) · [RSI 反转 / RSI reversal](strategies/rsi.rhai) · [动量轮动 / Momentum rotation](strategies/momentum.rhai)
 
+## 容器端到端测试 / Docker E2E
+
+在仓库根目录运行以下命令。构建时下载 Rust 镜像和锁定的依赖，并解包 `cargo package` 生成的 `.crate`。测试时使用非特权用户，禁用网络，不挂载宿主目录。无需本机 Rust、外部服务或凭据。
+
+Run from the repository root. The build downloads the Rust image and locked dependencies, then extracts the `.crate` produced by `cargo package`. Tests run as a non-root user without networking or host mounts. No local Rust installation, external services or credentials are required.
+
+```sh
+docker build -f ci/Dockerfile -t quantscript-e2e:local .
+docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges quantscript-e2e:local
+```
+
+[GitHub Actions](.github/workflows/e2e.yml) 在拉取请求、推送到 `main` 和手动触发时运行[同一套测试](ci/test.sh)。除单元、集成和文档测试外，还会从 JSON 行情逐笔核对[双标的轮动报告](tests/e2e.rs)，验证默认示例、四个模板和自定义脚本的成交数与期末权益，并要求缺失、语法错误和非法指令脚本以错误状态退出。
+
+[GitHub Actions](.github/workflows/e2e.yml) runs the [same suite](ci/test.sh) on pull requests, pushes to `main` and manual dispatch. Alongside unit, integration and documentation tests, it reconciles a [two-symbol rotation](tests/e2e.rs) from JSON bars through the serialized report, checks fill counts and final equity for the default example, all four templates and a custom script, and requires nonzero exits for missing files, syntax errors and invalid intents.
+
 ## 作为库使用 / Embed the library
 
 在宿主项目中添加 Git 依赖，提交生成的 `Cargo.lock` 固定解析到的版本。库名为 `quantscript`。完整调用见[示例](examples/backtest.rs)和[可执行文档测试](src/lib.rs)。
