@@ -20,19 +20,24 @@
 #![forbid(unsafe_code)]
 
 mod execution;
+mod replay;
 mod script;
+mod strategies;
 mod types;
 
 pub use chrono::NaiveDate;
+pub use replay::{History, Metrics, OpenPosition, Session, Strategy};
 pub use script::{Event, MAX_BYTES, Program, TEMPLATES};
+pub use strategies::{Model, Parameters, STRATEGIES};
 pub use types::{Bar, Market, Order, Snapshot};
 
-use script::Tape;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-type Day = BTreeMap<String, Bar>;
-type History = BTreeMap<String, Vec<f64>>;
+/// One bar per symbol, all on the same date. / 同一日期每个标的一根日线。
+pub type Day = BTreeMap<String, Bar>;
+type Prices = BTreeMap<String, Vec<f64>>;
+type Holdings = BTreeMap<String, f64>;
 
 /// Paper portfolio and audit trail. / 模拟组合与决策、订单、估值记录。
 #[derive(Debug, Serialize)]
@@ -57,7 +62,6 @@ pub struct Simulation<'a> {
     program: &'a Program,
     report: Report,
     history: History,
-    tape: Tape,
 }
 
 // Bound arithmetic before sizing lots or rounding money. / 在计算手数和金额舍入前限定数值范围。
@@ -69,25 +73,10 @@ const MAX_SYMBOLS: usize = 1_000;
 impl<'a> Simulation<'a> {
     /// Start flat with positive, cent-denominated cash. / 从空仓开始，初始现金为正，精确到分。
     pub fn new(program: &'a Program, market: Market, initial: f64) -> Result<Self, String> {
-        if !(0.01..=MAX_CAPITAL).contains(&initial) || (initial * 100.0).round() / 100.0 != initial
-        {
-            return Err("初始资金无效 / Invalid starting cash".into());
-        }
         Ok(Self {
             program,
-            report: Report {
-                market,
-                previous: None,
-                costs: BTreeMap::new(),
-                initial,
-                cash: initial,
-                holdings: BTreeMap::new(),
-                orders: vec![],
-                snapshots: vec![],
-                events: vec![],
-            },
-            history: History::new(),
-            tape: Tape::default(),
+            report: Report::new(market, initial)?,
+            history: History::default(),
         })
     }
 
@@ -99,41 +88,14 @@ impl<'a> Simulation<'a> {
             if day.len() >= MAX_SYMBOLS {
                 return Err("标的数量超限 / Too many symbols".into());
             }
-            if bar.symbol.trim().is_empty()
-                || bar.symbol.len() > 128
-                || bar.symbol.chars().any(char::is_control)
-                || !(MIN_PRICE..=MAX_PRICE).contains(&bar.low)
-                || !(bar.low..=MAX_PRICE).contains(&bar.high)
-                || !(bar.low..=bar.high).contains(&bar.open)
-                || !(bar.low..=bar.high).contains(&bar.close)
-                || !bar.volume.is_finite()
-                || bar.volume < 0.0
-            {
-                return Err("日线数据无效 / Invalid daily bar".into());
-            }
             if day.insert(bar.symbol.clone(), bar).is_some() {
                 return Err("标的重复 / Duplicate symbol".into());
             }
         }
-        let date = day.values().next().ok_or("缺少日线 / Empty session")?.date;
-        if self.report.previous.is_some_and(|last| last >= date)
-            || day.values().any(|bar| bar.date != date)
-        {
-            return Err("交易日期不一致或未递增 / Mixed or non-increasing dates".into());
-        }
-        if !self.history.is_empty() && !self.history.keys().eq(day.keys()) {
-            return Err("标的池发生变化 / Symbol set changed".into());
-        }
-        self.program
-            .settle(&mut self.report, date, &self.history, &self.tape, &day)?;
-        for bar in day.values() {
-            self.tape.append(&mut self.history, bar);
-        }
-        Ok(self
-            .report
-            .snapshots
-            .last()
-            .expect("settlement records a snapshot"))
+        let session = self.history.session(&day)?;
+        let snapshot = session.settle(&mut self.report, Strategy::Script(self.program))?;
+        session.finish();
+        Ok(snapshot)
     }
 
     /// Inspect a running simulation. / 查看运行中的模拟结果。

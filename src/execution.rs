@@ -10,7 +10,7 @@ const CN_SELL_TAX: f64 = 0.0005;
 const US_COMMISSION: f64 = 0.0001;
 const CRYPTO_COMMISSION: f64 = 0.001;
 
-fn money(value: f64) -> f64 {
+pub(crate) fn money(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 

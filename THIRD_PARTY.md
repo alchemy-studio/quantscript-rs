@@ -13,6 +13,7 @@ Versions below refer to this revision of [Cargo.lock](Cargo.lock). The respectiv
 - [Rhai 1.28.0](https://docs.rs/crate/rhai/1.28.0/source/) — 脚本解析与求值 / parsing and evaluation — `MIT OR Apache-2.0`.
 - [Chrono 0.4.46](https://docs.rs/crate/chrono/0.4.46/source/) — 无时区交易日期 / timezone-free session dates — `MIT OR Apache-2.0`.
 - [Serde 1.0.230](https://docs.rs/crate/serde/1.0.230/source/) — 日线和报告序列化 / bar and report serialization — `MIT OR Apache-2.0`.
+- [Serde JSON 1.0.157](https://docs.rs/crate/serde_json/1.0.157/source/) — 模型参数与字段元数据 / model settings and field metadata — `MIT OR Apache-2.0`.
 
 ## 间接依赖与再分发 / Transitive dependencies and redistribution
 

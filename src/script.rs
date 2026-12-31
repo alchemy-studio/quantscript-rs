@@ -1,7 +1,7 @@
 // Copyright (c) 2026 liweinan and QuantScript contributors / liweinan 和 QuantScript 贡献者
 // SPDX-License-Identifier: MIT
 
-use crate::{Bar, Day, History, Report};
+use crate::{Bar, Day, Parameters, Prices, Report, strategies::rsi_level};
 use chrono::NaiveDate;
 
 use rhai::{AST, Engine, EvalAltResult, ImmutableString, OptimizationLevel, Scope};
@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-const MAX_PERIOD: usize = 250;
+const MAX_PERIOD: usize = Parameters::MAX_PERIOD;
 pub(crate) const WINDOW: usize = MAX_PERIOD + 1;
 /// UTF-8 source limit in bytes. / UTF-8 源码字节上限。
 pub const MAX_BYTES: usize = 4096;
@@ -21,13 +21,13 @@ type Evaluation<T> = Result<T, Box<EvalAltResult>>;
 
 #[derive(Default)]
 pub(crate) struct Tape {
-    volumes: History,
-    ranges: History,
+    volumes: Prices,
+    ranges: Prices,
 }
 
 impl Tape {
     // Append only after evaluating the previous close. / 前收盘信号计算完毕后再写入新行情。
-    pub(crate) fn append(&mut self, history: &mut History, bar: &Bar) {
+    pub(crate) fn append(&mut self, history: &mut Prices, bar: &Bar) {
         let prices = history.entry(bar.symbol.clone()).or_default();
         let previous = prices.last().copied().unwrap_or(bar.close);
         let range = bar.high.max(previous) - bar.low.min(previous);
@@ -119,7 +119,7 @@ fn sandbox() -> Engine {
             },
         )
         .register_fn("rsi", |s: Series, n: i64| -> Evaluation<f64> {
-            Ok(rsi(window(&s, n, 1)?, n as usize))
+            Ok(rsi_level(window(&s, n, 1)?, n as usize))
         })
         .register_fn("momentum", |s: Series, n: i64| -> Evaluation<f64> {
             let values = window(&s, n, 1)?;
@@ -204,7 +204,7 @@ impl Program {
     fn decisions(
         &self,
         account: &Report,
-        history: &History,
+        history: &Prices,
         tape: &Tape,
     ) -> Result<BTreeMap<String, Decision>, String> {
         let mut decisions = BTreeMap::new();
@@ -265,7 +265,7 @@ impl Program {
         &self,
         account: &mut Report,
         date: NaiveDate,
-        history: &History,
+        history: &Prices,
         tape: &Tape,
         day: &Day,
     ) -> Result<(), String> {
@@ -308,24 +308,6 @@ impl Program {
         account.mark_to_market(date, day);
         Ok(())
     }
-}
-
-fn level(gains: f64, moves: f64) -> f64 {
-    if moves == 0.0 {
-        50.0
-    } else {
-        100.0 * gains / moves
-    }
-}
-
-fn rsi(series: &[f64], period: usize) -> f64 {
-    let (mut gains, mut losses) = (0.0, 0.0);
-    for pair in series[series.len() - period - 1..].windows(2) {
-        let delta = pair[1] - pair[0];
-        gains += delta.max(0.0);
-        losses += (-delta).max(0.0);
-    }
-    level(gains, gains + losses)
 }
 
 /// Portable examples: hold, dual MA, RSI and momentum. / 示例：持有、双均线、RSI 和动量。

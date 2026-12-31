@@ -50,6 +50,18 @@ quantscript = { package = "quantscript-rs", git = "https://github.com/alchemy-st
 3. `sim.step(bars)` 每次输入一个完整交易日。校验或脚本求值失败时返回错误，不推进日期。Supply one complete session. Invalid input or a script error leaves the simulation unchanged.
 4. `sim.report()` 查看结果，`sim.into_report()` 取走可序列化报告。Inspect the run or take ownership of the serializable report.
 
+## 多组合回放 / Multi-portfolio replay
+
+`History` 只保留最近 251 期指标输入。每期构造一个 `Day`，调用 `history.session(&day)?` 校验一次，然后为各自的 `Report` 调用 `session.settle`。可以逐期选择 `Strategy::Native(model, parameters)`、`Strategy::Script(&program)` 或 `Strategy::Paused`。最后调用一次 `session.finish()`，将当天的行情写入历史。尚未完成所有组合前不要提交。
+
+`History` retains at most 251 sessions of indicator inputs. Build one `Day`, validate it once with `history.session(&day)?`, then call `session.settle` separately for each `Report`. Choose `Strategy::Native(model, parameters)`, `Strategy::Script(&program)` or `Strategy::Paused` per session. Call `session.finish()` once, only after all portfolios have been processed.
+
+`Model::named` 支持 `hold`、`ma`、`rsi` 和 `momentum`。`fields()` 返回双语参数定义，`configure()` 校验完整的 JSON 参数对象。通过 `Report::new` 空仓启动，或用 `Report::resume` 恢复资金和持仓。恢复时依日期升序将截至最近估值日的 `History::WARMUP` 期行情仅用 `session.finish()` 预热，不生成交易。`metrics()` 只统计当前报告中的快照和成交，不补算历史回撤与费用。
+
+`Model::named` supports `hold`, `ma`, `rsi` and `momentum`. Use `fields()` for bilingual metadata and `configure()` to validate a complete JSON parameter object. Start flat with `Report::new`, or restore positions and cash with `Report::resume`. For a restart, warm up with up to `History::WARMUP` sessions through the last valued close in chronological order, calling only `session.finish()` to avoid trades. `metrics()` uses the current report’s snapshots and fills, not prior drawdowns or fees.
+
+可执行示例见[多组合与断点续跑测试 / Tested replay and restart examples](tests/replay.rs)。
+
 详见 [QuantScript 语言、指标与撮合规则 / Language, indicators and execution](docs/quant-script.md)。
 
 ## 开源边界 / Scope
