@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 // RSI reversal / RSI 反转
-let period = 14;
-if bars <= period { return hold(); }
-let strength = rsi(close, period);
-if strength < 30.0 {
-    because(buy(), "RSI < 30")
-} else if strength > 70.0 {
-    because(sell_all(), "RSI > 70")
+let p_rsi_period = 14;
+let p_rsi_buy = 30.0;
+let p_rsi_sell = 70.0;
+if bars <= p_rsi_period { return hold(); }
+let strength = rsi(close, p_rsi_period);
+if strength < p_rsi_buy {
+    because(buy(), "RSI below buy threshold / RSI 低于买入阈值")
+} else if strength > p_rsi_sell {
+    because(sell_all(), "RSI above sell threshold / RSI 高于卖出阈值")
 } else {
     hold()
 }

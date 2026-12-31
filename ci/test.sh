@@ -5,7 +5,7 @@ set -eu
 
 # Fail if packaging silently drops an integration suite or the license.
 # 若打包遗漏集成测试或许可证，直接失败。
-for item in LICENSE THIRD_PARTY.md tests/e2e.rs tests/replay.rs tests/simulation.rs; do
+for item in LICENSE THIRD_PARTY.md tests/e2e.rs tests/replay.rs tests/simulation.rs tests/universe.rs; do
     test -s "$item" || { echo "Missing / 缺失: $item" >&2; exit 1; }
 done
 cargo test --frozen

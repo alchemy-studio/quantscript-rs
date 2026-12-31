@@ -26,9 +26,9 @@ mod strategies;
 mod types;
 
 pub use chrono::NaiveDate;
-pub use replay::{History, Metrics, OpenPosition, Session, Strategy};
-pub use script::{Event, MAX_BYTES, Program, TEMPLATES};
-pub use strategies::{Model, Parameters, STRATEGIES};
+pub use replay::{History, Metrics, OpenPosition, Session, Strategy, Universe};
+pub use script::{Event, MAX_BYTES, Program};
+pub use strategies::{Model, Parameters, STRATEGIES, TEMPLATES};
 pub use types::{Bar, Market, Order, Snapshot};
 
 use serde::Serialize;
@@ -37,7 +37,6 @@ use std::collections::BTreeMap;
 /// One bar per symbol, all on the same date. / 同一日期每个标的一根日线。
 pub type Day = BTreeMap<String, Bar>;
 type Prices = BTreeMap<String, Vec<f64>>;
-type Holdings = BTreeMap<String, f64>;
 
 /// Paper portfolio and audit trail. / 模拟组合与决策、订单、估值记录。
 #[derive(Debug, Serialize)]
@@ -48,6 +47,8 @@ pub struct Report {
     previous: Option<NaiveDate>,
     #[serde(skip)]
     costs: BTreeMap<String, f64>,
+    #[serde(skip)]
+    template: Option<(Model, Parameters, std::sync::Arc<Program>)>,
     pub initial: f64,
     pub cash: f64,
     pub holdings: BTreeMap<String, f64>,
@@ -83,6 +84,15 @@ impl<'a> Simulation<'a> {
     /// Process a complete session in date order. A rejected step changes no state.
     /// 按日期推进一个完整交易日。校验或求值失败时状态不变。
     pub fn step(&mut self, bars: impl IntoIterator<Item = Bar>) -> Result<&Snapshot, String> {
+        self.step_on(bars, &Universe::default())
+    }
+
+    /// Supply the full feed; trade only selected symbols. / 输入完整行情，仅交易选中标的。
+    pub fn step_on(
+        &mut self,
+        bars: impl IntoIterator<Item = Bar>,
+        universe: &Universe,
+    ) -> Result<&Snapshot, String> {
         let mut day = Day::new();
         for bar in bars {
             if day.len() >= MAX_SYMBOLS {
@@ -93,7 +103,8 @@ impl<'a> Simulation<'a> {
             }
         }
         let session = self.history.session(&day)?;
-        let snapshot = session.settle(&mut self.report, Strategy::Script(self.program))?;
+        let snapshot =
+            session.settle_on(&mut self.report, Strategy::Script(self.program), universe)?;
         session.finish();
         Ok(snapshot)
     }

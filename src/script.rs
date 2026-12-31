@@ -1,7 +1,7 @@
 // Copyright (c) 2026 liweinan and QuantScript contributors / liweinan 和 QuantScript 贡献者
 // SPDX-License-Identifier: MIT
 
-use crate::{Bar, Day, Parameters, Prices, Report, strategies::rsi_level};
+use crate::{Bar, Day, Parameters, Prices, Report, Universe, strategies::rsi_level};
 use chrono::NaiveDate;
 
 use rhai::{AST, Engine, EvalAltResult, ImmutableString, OptimizationLevel, Scope};
@@ -165,6 +165,12 @@ pub struct Program {
     ast: AST,
 }
 
+impl std::fmt::Debug for Program {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Program").finish_non_exhaustive()
+    }
+}
+
 /// Intents by symbol, not fills. / 每个标的的交易意图，并非成交。
 #[derive(Serialize, Debug)]
 pub struct Event {
@@ -206,11 +212,19 @@ impl Program {
         account: &Report,
         history: &Prices,
         tape: &Tape,
+        universe: &Universe,
     ) -> Result<BTreeMap<String, Decision>, String> {
         let mut decisions = BTreeMap::new();
         let mut scores = Vec::new();
         let mut limit = None;
+        let invested = account
+            .holdings
+            .keys()
+            .any(|symbol| universe.contains(symbol));
         for (symbol, closes) in history {
+            if !universe.contains(symbol) {
+                continue;
+            }
             let price = *closes.last().ok_or("Missing close")?;
             let held = account.holdings.contains_key(symbol);
             let pnl = if held {
@@ -232,7 +246,7 @@ impl Program {
                 .push_constant("volume", Series(tape.volumes[symbol].as_slice().into()))
                 .push_constant("tr", Series(tape.ranges[symbol].as_slice().into()))
                 .push_constant("held", held)
-                .push_constant("invested", !account.holdings.is_empty())
+                .push_constant("invested", invested)
                 .push_constant("return_pct", pnl)
                 .push_constant("cash", account.cash);
             let decision = self
@@ -268,12 +282,18 @@ impl Program {
         history: &Prices,
         tape: &Tape,
         day: &Day,
+        universe: &Universe,
     ) -> Result<(), String> {
         if let Some(signal_date) = account.previous {
             // 先计算全部标的，任一错误都不改变当日资金。
             // Evaluate every symbol before changing cash. A single error cancels the batch.
-            let results = self.decisions(account, history, tape)?;
-            let mut targets = BTreeSet::new();
+            let results = self.decisions(account, history, tape, universe)?;
+            let mut targets: BTreeSet<_> = account
+                .holdings
+                .keys()
+                .filter(|symbol| !universe.contains(symbol))
+                .cloned()
+                .collect();
             let mut sizes = BTreeMap::new();
             let mut decisions = BTreeMap::new();
             for (symbol, Decision(intent, reason)) in results {
@@ -309,11 +329,3 @@ impl Program {
         Ok(())
     }
 }
-
-/// Portable examples: hold, dual MA, RSI and momentum. / 示例：持有、双均线、RSI 和动量。
-pub const TEMPLATES: [(&str, &str); 4] = [
-    ("hold", include_str!("../strategies/hold.rhai")),
-    ("ma", include_str!("../strategies/ma.rhai")),
-    ("rsi", include_str!("../strategies/rsi.rhai")),
-    ("momentum", include_str!("../strategies/momentum.rhai")),
-];

@@ -77,6 +77,22 @@ quantscript = { package = "quantscript-rs", git = "https://github.com/alchemy-st
 
 可执行示例见[多组合与断点续跑测试 / Tested replay and restart examples](tests/replay.rs)。
 
+## 策略和标的范围 / Programs and symbol selection
+
+`Model::source(parameters)` 返回可直接编译的 QuantScript 源码。`Strategy::Native` 保留为兼容入口，每个组合只缓存最近一个模板的编译结果。模板和自定义脚本使用同一套 Rhai 求值、交易意图、撮合与事件记录。
+
+`Model::source(parameters)` returns executable QuantScript. The `Strategy::Native` compatibility adapter caches the most recent compiled template per report. Templates and custom programs share Rhai evaluation, trade intents, execution and events.
+
+```rust
+let basket = Universe::only(["A".to_owned(), "B".to_owned()])?;
+let program = Program::compile(&Model::Ma.source(Parameters::DEFAULT))?;
+session.settle_on(&mut report, Strategy::Script(&program), &basket)?;
+```
+
+`Universe::default()` 表示全部标的。`Universe::only` 接受单个标的或组合，拒绝空选、重复或无效代码。始终传入完整日线，使用 `Session::settle_on` 或 `Simulation::step_on` 限制交易范围。仅选中标的参与求值、排名和开仓资金分配。移出范围的持仓继续估值，不会自动卖出。参见[测试](tests/universe.rs)。
+
+`Universe::default()` covers the full feed. `Universe::only` selects one symbol or a basket and rejects empty, duplicate or invalid selections. Always supply the full feed to `Session::settle_on` or `Simulation::step_on`. Only selected symbols participate in evaluation, ranking and entry sizing. Excluded holdings are marked to market without forced sales. See the [tests](tests/universe.rs).
+
 详见 [QuantScript 语言、指标与撮合规则 / Language, indicators and execution](docs/quant-script.md)。
 
 ## 开源边界 / Scope

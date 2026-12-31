@@ -6,12 +6,15 @@ use crate::{
     Prices, Program, Report, Snapshot, execution::money, script::Tape,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Execution policy for one signal. / 一个信号日的执行方式。
 #[derive(Clone, Copy)]
 pub enum Strategy<'a> {
-    /// Parameterized native model. / 参数化原生模型。
+    /// Compatibility adapter for a QuantScript template. / QuantScript 模板的兼容入口。
     Native(Model, Parameters),
     /// Compiled QuantScript program. / 已编译的 QuantScript 策略。
     Script(&'a Program),
@@ -37,6 +40,32 @@ pub struct Session<'a> {
 
 fn valid_symbol(symbol: &str) -> bool {
     !symbol.trim().is_empty() && symbol.len() <= 128 && !symbol.chars().any(char::is_control)
+}
+
+/// Default means the entire feed. Explicit selections cannot be empty.
+/// 默认使用完整行情池，显式选择不能为空。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Universe(BTreeSet<String>);
+
+impl Universe {
+    /// Build a single-symbol or basket selection. / 构建单标的或组合范围。
+    pub fn only(symbols: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut selected = BTreeSet::new();
+        for symbol in symbols {
+            if selected.len() >= MAX_SYMBOLS || !valid_symbol(&symbol) || !selected.insert(symbol) {
+                return Err("标的无效或重复 / Invalid or duplicate symbol".into());
+            }
+        }
+        if selected.is_empty() {
+            return Err("请选择至少一个标的 / Select at least one symbol".into());
+        }
+        Ok(Self(selected))
+    }
+
+    /// Check eligibility for trading. / 判断标的是否在交易范围。
+    pub fn contains(&self, symbol: &str) -> bool {
+        self.0.is_empty() || self.0.contains(symbol)
+    }
 }
 
 impl History {
@@ -92,6 +121,24 @@ impl Session<'_> {
         report: &'a mut Report,
         strategy: Strategy<'_>,
     ) -> Result<&'a Snapshot, String> {
+        self.settle_on(report, strategy, &Universe::default())
+    }
+
+    /// Filter before evaluation and ranking. Excluded lots are valued but never traded.
+    /// 先筛选标的，再计算信号和排名。范围外的持仓只估值，不交易。
+    pub fn settle_on<'a>(
+        &self,
+        report: &'a mut Report,
+        strategy: Strategy<'_>,
+        universe: &Universe,
+    ) -> Result<&'a Snapshot, String> {
+        if universe
+            .0
+            .iter()
+            .any(|symbol| !self.day.contains_key(symbol))
+        {
+            return Err("标的不在行情池 / Symbol outside feed".into());
+        }
         if report.previous.is_some() && report.previous != self.history.last {
             return Err("组合日期与行情不一致 / Portfolio and history are out of sync".into());
         }
@@ -102,27 +149,35 @@ impl Session<'_> {
         {
             return Err("缺少持仓行情 / Missing position bar".into());
         }
-        match strategy {
-            Strategy::Script(program) => program.settle(
+        let cached;
+        let program = match strategy {
+            Strategy::Script(program) => Some(program),
+            Strategy::Native(model, parameters) => {
+                cached = match &report.template {
+                    Some((key, settings, program)) if *key == model && *settings == parameters => {
+                        Arc::clone(program)
+                    }
+                    _ => {
+                        let program = Arc::new(Program::compile(&model.source(parameters))?);
+                        report.template = Some((model, parameters, Arc::clone(&program)));
+                        program
+                    }
+                };
+                Some(cached.as_ref())
+            }
+            Strategy::Paused => None,
+        };
+        if let Some(program) = program {
+            program.settle(
                 report,
                 self.date,
                 &self.history.closes,
                 &self.history.tape,
                 self.day,
-            )?,
-            Strategy::Native(model, parameters) => {
-                if let Some(signal) = report.previous {
-                    let targets = model.targets_with(
-                        &self.history.closes,
-                        &report.holdings,
-                        !report.holdings.is_empty(),
-                        parameters,
-                    );
-                    report.execute_targets(signal, self.day, &targets, &BTreeMap::new());
-                }
-                report.mark_to_market(self.date, self.day);
-            }
-            Strategy::Paused => report.mark_to_market(self.date, self.day),
+                universe,
+            )?;
+        } else {
+            report.mark_to_market(self.date, self.day);
         }
         Ok(report
             .snapshots
@@ -167,6 +222,7 @@ impl Report {
             market,
             previous: None,
             costs: BTreeMap::new(),
+            template: None,
             initial,
             cash: initial,
             holdings: BTreeMap::new(),

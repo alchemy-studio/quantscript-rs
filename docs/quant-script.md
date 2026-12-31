@@ -25,7 +25,7 @@ if momentum(close, 20) > 3.0 { buy() } else { hold() }
 - `bars`：包括信号日在内的可用日线数量，上限 251。Available bars through the signal session, capped at 251.
 - `price`：信号日收盘价。Signal close.
 - `close`, `volume`, `tr`：收盘价、成交量、真实波幅序列，只能传给指标函数。Opaque closing price, volume and true range series for indicator calls.
-- `held`, `invested`：分别表示持有当前标的、持有任意标的。Whether this symbol or any symbol is held, respectively.
+- `held`, `invested`：分别表示持有当前标的、持有交易范围内的任一标的。Whether this symbol or any symbol in the selected universe is held, respectively.
 - `cash`：撮合前的可用现金，不包括尚未卖出的仓位。Cash before execution, excluding prospective sale proceeds.
 - `return_pct`：以含买入费用的成本计算浮盈率，空仓为零；`-5.0` 表示 −5%。Unrealized return including entry fees, zero when flat; `-5.0` means −5%.
 

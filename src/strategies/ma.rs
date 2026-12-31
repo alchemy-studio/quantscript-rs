@@ -1,10 +1,9 @@
 // Copyright (c) 2026 liweinan and QuantScript contributors / liweinan 和 QuantScript 贡献者
 // SPDX-License-Identifier: MIT
 
-use super::{Prices, Holdings, Parameters, indicator_targets, period};
+use super::{Parameters, period};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 pub(super) fn fields() -> Value {
     json!([
@@ -13,7 +12,7 @@ pub(super) fn fields() -> Value {
     ])
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Settings {
     pub(super) ma_fast: usize,
@@ -36,18 +35,6 @@ impl Settings {
 
     pub(super) const fn lookback(self) -> usize {
         self.ma_slow
-    }
-
-    pub(super) fn targets(
-        self,
-        history: &Prices,
-        holdings: &Holdings,
-        _started: bool,
-    ) -> BTreeSet<String> {
-        indicator_targets(history, holdings, self.lookback(), |series, _| {
-            let end = series.len();
-            mean(&series[end - self.ma_fast..]) > mean(&series[end - self.ma_slow..])
-        })
     }
 
     pub(super) fn explain(self, buy: bool, closes: &[f64]) -> String {

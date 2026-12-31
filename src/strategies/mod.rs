@@ -1,10 +1,8 @@
 // Copyright (c) 2026 liweinan and QuantScript contributors / liweinan 和 QuantScript 贡献者
 // SPDX-License-Identifier: MIT
 
-use crate::{Holdings, Prices};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 pub(crate) use rsi::rsi as rsi_level;
 
@@ -16,7 +14,7 @@ macro_rules! register {
         $(mod $module;)+
 
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        /// Native signal generator. / 原生信号模型。
+        /// A parameterized QuantScript template. / 参数化 QuantScript 模板。
         pub enum Model {
             $($variant),+
         }
@@ -25,7 +23,12 @@ macro_rules! register {
         /// Stable model names. / 稳定的模型标识。
         pub const STRATEGIES: [&str; MODELS.len()] = [$(stringify!($module)),+];
 
-        #[derive(Clone, Copy, Debug)]
+        /// Standalone default programs. / 可直接执行的默认策略。
+        pub const TEMPLATES: [(&str, &str); MODELS.len()] = [$(
+            (stringify!($module), include_str!(concat!("../../strategies/", stringify!($module), ".rhai")))
+        ),+];
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
         /// Validated model parameters. / 已验证的模型参数。
         pub struct Parameters {
             $($module: $module::Settings),+
@@ -97,16 +100,19 @@ macro_rules! register {
                 }
             }
 
-            pub(crate) fn targets_with(
-                self,
-                history: &Prices,
-                holdings: &Holdings,
-                started: bool,
-                params: Parameters,
-            ) -> BTreeSet<String> {
-                match self {
-                    $(Self::$variant => params.$module.targets(history, holdings, started)),+
+            /// Render the exact executable source using validated numeric constants.
+            /// 仅用已校验的数值生成实际执行的源码，保留原行号。
+            pub fn source(self, params: Parameters) -> String {
+                let values = match self {
+                    $(Self::$variant => json!(params.$module)),+
+                };
+                let mut source = TEMPLATES[self as usize].1.to_owned();
+                for (key, default) in self.defaults().as_object().unwrap() {
+                    let declaration = format!("let p_{key} = {default};");
+                    let binding = format!("let p_{key} = {};", values[key]);
+                    source = source.replacen(&declaration, &binding, 1);
                 }
+                source
             }
         }
     };
@@ -143,31 +149,6 @@ impl Parameters {
 
 fn period(key: &str, zh: &str, en: &str) -> Value {
     json!({"key":key, "zh":zh, "en":en, "min":1, "max":Parameters::MAX_PERIOD, "step":1})
-}
-
-// 历史不足时，不平掉已有仓位。
-// A missing or short series gives no exit signal for an existing position.
-fn indicator_targets(
-    history: &Prices,
-    holdings: &Holdings,
-    window: usize,
-    signal: impl Fn(&[f64], bool) -> bool,
-) -> BTreeSet<String> {
-    let mut targets = BTreeSet::new();
-    for (symbol, series) in history {
-        if series.len() >= window && signal(series, holdings.contains_key(symbol)) {
-            targets.insert(symbol.clone());
-        }
-    }
-    for symbol in holdings.keys() {
-        if history
-            .get(symbol)
-            .is_none_or(|series| series.len() < window)
-        {
-            targets.insert(symbol.clone());
-        }
-    }
-    targets
 }
 
 #[cfg(test)]
